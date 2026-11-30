@@ -41,7 +41,7 @@ router = APIRouter(tags=["service"])
                                     "pitch": False,
                                     "speed": False,
                                     "ssml": False,
-                                    "boundary": False,
+                                    "boundary": True,
                                 },
                             }
                         ],

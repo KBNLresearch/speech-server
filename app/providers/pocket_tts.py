@@ -15,13 +15,50 @@ from app.config.settings import settings
 from app.core.concurrency import run_inference
 from app.domain.enums import Quality
 from app.providers.base import TTSProvider
+from app.providers.pocket_timing import align_words, text_words
 from app.providers.voice_loading import VoiceEntry, build_voice, plan_install
-from app.schemas.audio import AudioResult, SynthesisParams
+from app.schemas.audio import AudioResult, SynthesisParams, TimingMark
 from app.schemas.voice import Controls, Voice
 
 logger = logging.getLogger(__name__)
 
 _VOICES_PATH = Path(__file__).parent.parent / "data" / "voices" / "pocket" / "voices.json"
+
+# The fork's word alignment sometimes drops words from an otherwise complete utterance (observed
+# on ~1 in 8 short Dutch sentences; the audio itself was intact). Regenerate up to this many times
+# and keep the attempt with the most placed words. Each attempt is a fresh sample, so the returned
+# audio and its marks always come from the same generation.
+_TIMING_ATTEMPTS = 3
+
+
+def _generate_timed(model: Any, state: Any, text: str) -> tuple[Any, list[TimingMark]]:
+    """Generate audio plus word boundaries, retrying when the alignment misses words."""
+    expected = len(text_words(text))
+    best_audio: Any = None
+    best_marks: list[TimingMark] = []
+    for attempt in range(1, _TIMING_ATTEMPTS + 1):
+        result = model.generate_audio_with_timestamps(state, text)
+        marks = align_words(text, [(w.word, w.start_time) for w in result.words])
+        if best_audio is None or len(marks) > len(best_marks):
+            best_audio, best_marks = result.audio, marks
+        if len(marks) >= expected:
+            break
+        logger.info(
+            "PocketTTS aligned %d of %d words (attempt %d/%d); regenerating",
+            len(marks),
+            expected,
+            attempt,
+            _TIMING_ATTEMPTS,
+        )
+    if len(best_marks) < expected:
+        logger.warning(
+            "PocketTTS aligned only %d of %d words after %d attempts; boundaries are partial",
+            len(best_marks),
+            expected,
+            _TIMING_ATTEMPTS,
+        )
+    return best_audio, best_marks
+
 
 # BCP-47 prefix → pocket-tts language identifier (pocket-tts >= 4.0). English is Kyutai's 18.2M
 # flagship (8 layers, d_model 512, ~111 MB), which matches the older ~100M model's quality at ~3.5x
@@ -47,7 +84,7 @@ class PocketTTSProvider(TTSProvider):
     supported_languages: ClassVar[frozenset[str]] = frozenset(_LANG_MODEL.keys())
     default_quality: ClassVar[Quality] = Quality.VERY_HIGH
     default_controls: ClassVar[Controls] = Controls(
-        pitch=False, speed=False, ssml=False, boundary=False
+        pitch=False, speed=False, ssml=False, boundary=True
     )
 
     def __init__(self) -> None:
@@ -63,7 +100,7 @@ class PocketTTSProvider(TTSProvider):
         self._ready = await anyio.to_thread.run_sync(self._load_sync)
 
     def _load_sync(self) -> bool:
-        from pocket_tts import TTSModel
+        from pocket_tts_timestamped import TTSModel
 
         # Do NOT set torch.set_num_threads() here. pocket-tts pins it to 1 itself on
         # import (models/tts_model.py) by design: each model runs a 2-thread
@@ -231,25 +268,26 @@ class PocketTTSProvider(TTSProvider):
         state = self._voice_states[state_key]
         sample_rate: int = model.sample_rate
 
-        def _infer() -> bytes:
+        def _infer() -> tuple[bytes, list[TimingMark]]:
             import numpy as np
             import torch
 
             try:
                 with lock, torch.no_grad():
                     # copy_state=True (default) preserves the cached voice state for reuse.
-                    # lock serializes calls per language model — generate_audio is not thread-safe.
-                    audio = model.generate_audio(state, text)
+                    # lock serializes calls per language model — generation is not thread-safe.
+                    audio, marks = _generate_timed(model, state, text)
             except (ValueError, RuntimeError) as exc:
                 raise ProviderError(f"PocketTTS generation failed: {exc}") from exc
 
             # generate_audio returns [samples] (1D) for mono; guard against [channels, samples] too
             pcm_tensor = audio[0] if audio.ndim == 2 else audio
             pcm_array = pcm_tensor.numpy()
-            return bytes((pcm_array * 32767).clip(-32768, 32767).astype(np.int16).tobytes())
+            pcm = bytes((pcm_array * 32767).clip(-32768, 32767).astype(np.int16).tobytes())
+            return pcm, marks
 
-        pcm = await run_inference(_infer)
-        return AudioResult(pcm=pcm, sample_rate=sample_rate)
+        pcm, marks = await run_inference(_infer)
+        return AudioResult(pcm=pcm, sample_rate=sample_rate, boundaries=marks)
 
     async def health(self) -> bool:
         return self._ready

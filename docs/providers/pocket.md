@@ -23,7 +23,23 @@ Mimi neural codec).
 | `controls.pitch` | `false` | Not supported. Service-wide only — see `GET /service`. |
 | `controls.speed` | `false` | Not supported (no native speed control). Service-wide only. |
 | `controls.ssml` | `false` | SSML not supported; tags are stripped, not rendered. Service-wide only. |
-| `controls.boundary` | `false` | No word-level timing marks. Service-wide only. |
+| `controls.boundary` | `true` | Word-level timing marks from `pocket_tts_timestamped`. Service-wide only. |
+
+## Word timing (boundaries)
+
+With `boundary: true`, PocketTTS returns one `TimingMark` per word, with `charIndex` and
+`charLength` into the request text and `elapsedTime` in seconds. Timings come from
+[`pocket-tts-timestamped`](https://pypi.org/project/pocket-tts-timestamped/), which runs the same
+Kyutai models.
+
+- Words are located in the text in order. Punctuation is not part of a mark; `e-mail` and `Jan's`
+  are one word, and `22` stays `22` (the timing module matches the spoken word to the text).
+- The model's alignment occasionally drops words. The server regenerates up to 3 times and keeps
+  the attempt with the most words. In testing on Dutch sentences, about 1 in 20 requests still
+  ended with its last word or two unmarked. Those words are simply not highlighted; the audio is
+  unaffected.
+- SSML is stripped before synthesis, so with `ssml: true` offsets index the stripped text (the same
+  caveat as ElevenLabs).
 
 ## Audio output
 

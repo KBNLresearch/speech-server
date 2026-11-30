@@ -244,7 +244,7 @@ Only `text` is required; everything else defaults as shown (`voice` falls back t
 |---|---|---|
 | `audio` | string | Base64, encoded in `output.format` |
 | `format` | string | Echoes the requested/default format |
-| `boundaries` | `TimingMark[] \| null` | `null` = this voice's provider doesn't support timing (`GET /service` → `providers[].controls.boundary == false`) — true for PocketTTS (no alignment data available); ElevenLabs populates real per-word marks |
+| `boundaries` | `TimingMark[] \| null` | `null` = this voice's provider doesn't support timing (`GET /service` → `providers[].controls.boundary == false`). PocketTTS and ElevenLabs both populate per-word marks |
 
 ### `TimingMark`
 
@@ -266,7 +266,7 @@ No `end` field (next mark's `elapsedTime`, or total duration for the last word, 
 Things the schema or config surfaces but the server doesn't actually do yet:
 
 - **Auth** — there is none; `API_KEY_ENABLED=true` is rejected at startup.
-- **Word boundaries on PocketTTS** — the underlying model exposes no timing/alignment data, so PocketTTS's `providers[].controls.boundary` (on `GET /service`) stays `false`. ElevenLabs populates real per-word marks.
+- **Word boundaries on PocketTTS** — timings come from `pocket-tts-timestamped`. The alignment can occasionally leave the last word of an utterance unmarked (see [PocketTTS](providers/pocket.md#word-timing-boundaries)).
 - **`output.speed` / `output.pitch` / `output.sample_rate`** — accepted, validated, silently ignored by PocketTTS.
 - **`id` / `publication_id`** — parsed, not used for caching, idempotency, or dedup.
 - **SSML** — tags are stripped, not interpreted. No prosody control.

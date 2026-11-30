@@ -7,6 +7,7 @@ Skipped by default (CI uses fast suite only).
 import pytest
 
 from app.core.concurrency import init_semaphore
+from app.providers.pocket_timing import text_words
 from app.providers.pocket_tts import PocketTTSProvider
 from app.schemas.audio import SynthesisParams
 from tests.helpers.audio import assert_valid_pcm, pcm_duration_seconds
@@ -112,3 +113,36 @@ async def test_default_models_speak_en_fr_nl(monkeypatch: pytest.MonkeyPatch) ->
         )
         assert_valid_pcm(result)
         assert result.sample_rate == 24000
+
+
+def text_words_of(text: str) -> list[str]:
+    return [text[s:e] for s, e, _ in text_words(text)]
+
+
+async def test_boundaries_cover_every_word_dutch(pocket: PocketTTSProvider) -> None:
+    text = "Er waren 22 mensen, zei hij. Het weer is mooi vandaag, en we gaan naar het strand."
+    voice = next(
+        (v for v in await pocket.list_voices() if "nl" in {v.language.split("-")[0].lower()}),
+        None,
+    )
+    if voice is None:
+        pytest.skip("no Dutch voice installed (set LANGUAGES to include nl)")
+    params = SynthesisParams(
+        text=text,
+        ssml=False,
+        language="nl-NL",
+        voice_uri=voice.identifier,
+        speed=1.0,
+        pitch=None,
+    )
+    result = await pocket.synthesize(params)
+    assert_valid_pcm(result)
+    marks = result.boundaries
+    duration = pcm_duration_seconds(result)
+
+    # Every word is placed, in order, on its own text.
+    spoken = [text[m.charIndex : m.charIndex + m.charLength] for m in marks]
+    assert spoken == text_words_of(text)
+    starts = [m.elapsedTime for m in marks]
+    assert starts == sorted(starts)
+    assert 0.0 <= starts[0] and starts[-1] < duration

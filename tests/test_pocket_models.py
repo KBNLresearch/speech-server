@@ -28,11 +28,11 @@ def test_supported_languages_match_model_map() -> None:
 
 
 def test_every_model_ships_in_installed_pocket_tts() -> None:
-    spec = find_spec("pocket_tts")
+    spec = find_spec("pocket_tts_timestamped")
     assert spec and spec.submodule_search_locations
     configs = Path(next(iter(spec.submodule_search_locations))) / "config"
     for model in _LANG_MODEL.values():
-        assert (configs / f"{model}.yaml").is_file(), f"{model} missing in pocket-tts"
+        assert (configs / f"{model}.yaml").is_file(), f"{model} missing in pocket-tts-timestamped"
 
 
 def test_every_voice_language_has_a_model() -> None:

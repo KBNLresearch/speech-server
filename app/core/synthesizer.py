@@ -111,6 +111,15 @@ class Synthesizer:
                 breaker.record_success()
         gen_ms = round((time.monotonic() - t0) * 1000, 1)
 
+        # Providers index boundaries into the text they were given (already stripped above), but
+        # charIndex must index into request.text. Shift by the leading whitespace that was removed.
+        lead = len(request.text) - len(request.text.lstrip())
+        marks = (
+            [m.model_copy(update={"charIndex": m.charIndex + lead}) for m in result.boundaries]
+            if lead
+            else result.boundaries
+        )
+
         # Provider already encoded server-side (e.g. ElevenLabs native output) —
         # return as-is, no local WAV/ffmpeg step.
         if result.encoded is not None:
@@ -123,7 +132,7 @@ class Synthesizer:
                 round((time.monotonic() - t0) * 1000, 1),
                 len(result.encoded),
             )
-            return (result.encoded, content_type, result.boundaries, boundaries_supported)
+            return (result.encoded, content_type, marks, boundaries_supported)
 
         if out.format == AudioFormat.WAV:
             audio = _pcm_to_wav(result.pcm, result.sample_rate)
@@ -134,7 +143,7 @@ class Synthesizer:
                 round((time.monotonic() - t0) * 1000, 1),
                 len(audio),
             )
-            return (audio, "audio/wav", result.boundaries, boundaries_supported)
+            return (audio, "audio/wav", marks, boundaries_supported)
 
         enc_t = time.monotonic()
         encoded = await ffmpeg_driver.encode(
@@ -157,6 +166,6 @@ class Synthesizer:
         return (
             encoded,
             ffmpeg_driver.content_type(out.format.value),
-            result.boundaries,
+            marks,
             boundaries_supported,
         )
